@@ -17,7 +17,7 @@ Fill only the categories you need. Empty fields are omitted from the output.
 
 Connect both to Amp NInfer.
 
-Drag the node corner to resize. Category text scrolls inside the panel; font size applies to every field.
+Drag the node corner to resize. Category fields sit two per row and scroll inside the panel; font size applies to every field.
 
 ### H3 NInfer System Prompt
 

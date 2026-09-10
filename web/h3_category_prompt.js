@@ -19,12 +19,13 @@ const CATEGORIES = [
 ];
 
 const NATIVE_WIDGETS = new Set(["mode", "duration_s", "font_size"]);
+const PANEL_WIDGET = "h3_category_panel";
 const TITLE_H = 30;
 const NATIVE_ROW_H = 24;
 const NATIVE_COUNT = 3;
 const MIN_PANEL_H = 280;
-const MIN_W = 420;
-const DEFAULT_W = 520;
+const MIN_W = 480;
+const DEFAULT_W = 640;
 const DEFAULT_H = 680;
 
 function ensureStyles() {
@@ -60,12 +61,9 @@ function ensureStyles() {
   min-height: 0;
   overflow: auto;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   align-content: start;
-}
-.h3-cat-panel.wide .h3-cat-grid {
-  grid-template-columns: 1fr 1fr;
 }
 .h3-cat-row {
   display: flex;
@@ -113,17 +111,33 @@ function ensureStyles() {
 }
 
 function hideWidget(widget) {
+  if (!widget) return;
   widget.hidden = true;
+  widget.options = widget.options || {};
+  widget.options.hidden = true;
   widget.computeSize = () => [0, -4];
-  widget.type = "converted-widget";
+  widget.computeLayoutSize = () => ({ minHeight: 0, maxHeight: 0, minWidth: 0 });
+  // Do not swap type on DOM/multiline widgets — that leaves their elements unmanaged.
+  if (widget.element) {
+    widget.element.style.display = "none";
+    widget.element.hidden = true;
+  } else if (widget.inputEl) {
+    widget.inputEl.style.display = "none";
+  } else if (widget.type !== "hidden") {
+    widget.origType = widget.type;
+    widget.type = "converted-widget";
+  }
+}
+
+function hideCategoryWidgets(node) {
+  for (const w of node.widgets || []) {
+    if (NATIVE_WIDGETS.has(w.name) || w.name === PANEL_WIDGET) continue;
+    hideWidget(w);
+  }
 }
 
 function nativeChromeHeight() {
   return TITLE_H + NATIVE_COUNT * NATIVE_ROW_H + 10;
-}
-
-function panelHeightFromNode(node) {
-  return Math.max(MIN_PANEL_H, (node.size?.[1] || DEFAULT_H) - nativeChromeHeight());
 }
 
 function chain(obj, name, fn) {
@@ -148,10 +162,9 @@ app.registerExtension({
       ensureStyles();
       this.resizable = true;
       this.setSize([DEFAULT_W, DEFAULT_H]);
-
-      for (const w of this.widgets || []) {
-        if (!NATIVE_WIDGETS.has(w.name)) hideWidget(w);
-      }
+      hideCategoryWidgets(this);
+      // Multiline STRING widgets attach their textarea after first layout.
+      requestAnimationFrame(() => hideCategoryWidgets(this));
 
       const panel = document.createElement("div");
       panel.className = "h3-cat-panel";
@@ -212,26 +225,28 @@ app.registerExtension({
 
       this._h3Cat = { panel, textareas, applyFont };
 
-      const self = this;
-      this.addDOMWidget("h3_category_panel", "H3CategoryPanel", panel, {
+      panel.style.setProperty("--comfy-widget-min-height", `${MIN_PANEL_H}px`);
+      const domWidget = this.addDOMWidget(PANEL_WIDGET, "H3CategoryPanel", panel, {
         serialize: false,
         hideOnZoom: false,
-        getMinHeight: () => panelHeightFromNode(self),
-        getMaxHeight: () => panelHeightFromNode(self),
-        getHeight: () => panelHeightFromNode(self),
+        getMinHeight: () => MIN_PANEL_H,
       });
-
-      const origCompute = this.computeSize?.bind(this);
+      // Fixed floor only. Do not key height off node.size — that grows every frame.
+      domWidget.computeLayoutSize = () => ({
+        minHeight: MIN_PANEL_H,
+        minWidth: MIN_W,
+      });
       this.computeSize = function (out) {
-        const s = origCompute ? origCompute(out) : [MIN_W, nativeChromeHeight() + MIN_PANEL_H];
-        s[0] = Math.max(MIN_W, s[0] || MIN_W);
-        s[1] = Math.max(nativeChromeHeight() + MIN_PANEL_H, s[1] || 0);
+        const minH = nativeChromeHeight() + MIN_PANEL_H;
+        const w = Math.max(MIN_W, (out && out[0]) || this.size?.[0] || DEFAULT_W);
+        const h = Math.max(minH, (out && out[1]) || this.size?.[1] || DEFAULT_H);
+        const s = out || [];
+        s[0] = w;
+        s[1] = h;
         return s;
       };
 
       this._syncH3CatLayout = () => {
-        const wide = (this.size?.[0] || 0) >= 560;
-        panel.classList.toggle("wide", wide);
         applyFont();
       };
       this._syncH3CatLayout();
@@ -242,6 +257,7 @@ app.registerExtension({
     });
 
     chain(nodeType.prototype, "onConfigure", function () {
+      hideCategoryWidgets(this);
       const ui = this._h3Cat;
       if (!ui) return;
       for (const [name] of CATEGORIES) {
